@@ -18,14 +18,9 @@ Télécharge **`Zephyr-Setup-X.Y.Z.exe`** sur la page des versions : https://git
 
 ## Publier une nouvelle version (développeur)
 
-1. Modifie le code, puis ajoute une section `## X.Y.Z` en haut de `CHANGELOG.md`. Son contenu s'affichera dans la fenêtre de mise à jour.
-2. Envoie le code et un tag :
-   ```
-   git commit -am "Zéphyr X.Y.Z"
-   git tag vX.Y.Z
-   git push && git push --tags
-   ```
-3. GitHub Actions construit `Zephyr-Setup-X.Y.Z.exe` et le publie dans les Releases, en 5 à 10 minutes. Toutes les installations le proposeront à leur prochain démarrage.
+1. Modifie le code, change `__version__` dans `version.py`, puis ajoute une section `## X.Y.Z` en haut de `CHANGELOG.md`. Son contenu s'affichera dans la fenêtre de mise à jour.
+2. Envoie le code sur `main` : `git commit -am "Zéphyr X.Y.Z"` puis `git push`.
+3. Dès que `version.py` change, GitHub Actions construit `Zephyr-Setup-X.Y.Z.exe` et le publie dans les Releases, en 5 à 10 minutes. Toutes les installations le proposeront à leur prochain démarrage.
 
 **Ton logo :** dépose `assets/logo.png` dans le dépôt. Il sert alors d'icône à l'exe, à l'installateur et à la barre latérale (via `tools/make_assets.py`).
 

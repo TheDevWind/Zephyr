@@ -1,9 +1,12 @@
-# Construit Zephyr-Setup-X.Y.Z.exe et publie une Release GitHub à chaque tag vX.Y.Z.
-# Les installations existantes de Zéphyr la proposeront au démarrage.
+# Construit Zephyr-Setup-X.Y.Z.exe et publie une Release GitHub.
+# Déclencheurs : changement de version.py sur main, tag vX.Y.Z, ou lancement manuel.
+# Les installations existantes de Zéphyr proposeront la nouvelle version au démarrage.
 name: Release
 
 on:
   push:
+    branches: [main]
+    paths: ["version.py"]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -22,22 +25,34 @@ jobs:
 
       - name: Version
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
-          if ($v -notmatch '^\d+\.\d+\.\d+') { $v = (python -c "from version import __version__; print(__version__)") }
-          (Get-Content version.py) -replace '__version__ = ".*"', "__version__ = `"$v`"" | Set-Content version.py -Encoding utf8
+          $v = (python -c "from version import __version__; print(__version__)").Trim()
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart("v")
+            (Get-Content version.py) -replace '__version__ = ".*"', "__version__ = `"$v`"" | Set-Content version.py -Encoding utf8
+          }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          gh release view "v$v" --repo "${{ github.repository }}" *> $null
+          $exists = if ($LASTEXITCODE -eq 0) { "true" } else { "false" }
+          "EXISTS=$exists" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           python tools/release_notes.py $v > notes.md
+          Write-Host "Version $v — déjà publiée : $exists"
+          $global:LASTEXITCODE = 0
 
       - name: Dépendances
+        if: env.EXISTS != 'true'
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller pyautogui customtkinter opencv-python pillow pynput pyperclip pytesseract anthropic google-genai SpeechRecognition
 
       - name: Icône et images de l'installateur
+        if: env.EXISTS != 'true'
         run: python tools/make_assets.py
 
       - name: Exécutable (PyInstaller)
+        if: env.EXISTS != 'true'
         run: >
           pyinstaller --noconfirm --onedir --windowed --name Zephyr
           --icon assets/zephyr.ico
@@ -47,6 +62,7 @@ jobs:
           main.py
 
       - name: Installateur (Inno Setup)
+        if: env.EXISTS != 'true'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -54,16 +70,11 @@ jobs:
           & $iscc "/DMyAppVersion=$env:VERSION" installer.iss
 
       - name: Publier la Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.EXISTS != 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
           name: Zéphyr ${{ env.VERSION }}
           body_path: notes.md
           files: dist/Zephyr-Setup-*.exe
-
-      - name: Artefact (build manuel)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Zephyr-Setup
-          path: dist/Zephyr-Setup-*.exe
