@@ -67,6 +67,8 @@ def _rescale(steps, f):
 
 
 DEFAULT_MODELS = {"claude": "claude-sonnet-5-5", "gemini": "gemini-3.5-flash"}
+# si le modèle choisi est saturé (503) ou à court de quota gratuit (429), on essaie ceux-ci
+GEMINI_FALLBACKS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
 
 
 class AI:
@@ -117,10 +119,17 @@ class AI:
         if self.provider == "gemini":
             contents = [types.Part.from_bytes(data=v, mime_type="image/png") if k == "img" else v
                         for k, v in parts]
-            r = self.client.models.generate_content(
-                model=self.model, contents=contents,
-                config=types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=max_tokens * 2,
-                                                   response_mime_type="application/json"))
+            cfg = types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=max_tokens * 2,
+                                              response_mime_type="application/json")
+            models = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
+            for i, m in enumerate(models):
+                try:
+                    r = self.client.models.generate_content(model=m, contents=contents, config=cfg)
+                    break
+                except Exception as e:
+                    code = getattr(e, "code", None)
+                    if code not in (429, 503, 404) or i == len(models) - 1:
+                        raise
             text = r.text or ""
         else:
             content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
