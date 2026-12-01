@@ -1,0 +1,16 @@
+{
+  "name": "Exemple - Bloc-notes",
+  "steps": [
+    {"type": "key", "keys": "win+r"},
+    {"type": "wait", "seconds": 1},
+    {"type": "type", "text": "notepad", "enter": true},
+    {"type": "wait_for", "condition": {"text_visible": "Fichier"}, "timeout": 10, "optional": true},
+    {"type": "loop", "count": 3, "steps": [
+      {"type": "type", "text": "Ligne numéro {i} écrite par Zéphyr", "enter": true},
+      {"type": "wait", "seconds": 0.5}
+    ]},
+    {"type": "if", "condition": {"text_visible": "Ligne numéro 3"},
+      "then": [{"type": "log", "message": "Les 3 lignes sont bien là"}],
+      "else": [{"type": "log", "message": "Texte non détecté (OCR ?)"}]}
+  ]
+}

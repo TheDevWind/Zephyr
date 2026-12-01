@@ -1,0 +1,3 @@
+Fraunces (Undercase Type) et Work Sans (Wei Huang) sont distribuées sous SIL Open Font License 1.1.
+https://openfontlicense.org — chargées uniquement pour Zéphyr, rien n'est installé sur le système.
+Icônes : Tabler Icons (MIT) — https://tabler.io/icons

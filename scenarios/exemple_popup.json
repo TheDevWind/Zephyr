@@ -1,0 +1,10 @@
+{
+  "name": "Exemple - Fermer les popups puis valider",
+  "steps": [
+    {"type": "repeat_until", "condition": {"not": {"text_visible": "Accepter"}}, "max": 5, "steps": [
+      {"type": "click_text", "text": "Accepter", "timeout": 2, "optional": true}
+    ]},
+    {"type": "click_text", "text": "Valider", "timeout": 15, "retries": 2},
+    {"type": "wait_for", "condition": {"any": [{"text_visible": "Succès"}, {"text_visible": "Terminé"}]}, "timeout": 30}
+  ]
+}
