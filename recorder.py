@@ -14,7 +14,7 @@ MODS = {
 NAMES = {"esc": "esc", "enter": "enter", "tab": "tab", "backspace": "backspace", "delete": "delete",
          "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end",
          "page_up": "pageup", "page_down": "pagedown", "caps_lock": "capslock", "insert": "insert"}
-IGNORED = {keyboard.Key.f8, keyboard.Key.f9}  # raccourcis de l'outil lui-même
+IGNORED = {keyboard.Key.f7, keyboard.Key.f8, keyboard.Key.f9}  # raccourcis de l'outil lui-même
 
 
 class Recorder:

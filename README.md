@@ -52,9 +52,17 @@ Télécharge **`Zephyr-Setup-X.Y.Z.exe`** sur la page des versions : https://git
 - **Corrections en langage naturel.** Par exemple : « ajoute une pause de 2 s après chaque clic ». Ctrl+Z annule.
 - **Plan B.** Si une étape échoue, il réessaie, puis utilise la position de secours. S'il n'y arrive toujours pas, l'IA regarde l'écran et propose une autre manière de faire.
 
+## Résoudre un exercice (F7)
+
+Appuie sur **F7** n'importe où, ou clique sur l'icône du chapeau dans la barre latérale, puis encadre l'exercice. Une fenêtre affiche :
+- la **réponse**, et l'**explication** étape par étape ;
+- **Saisir la réponse** : Zéphyr coche le bon choix d'un QCM, tape le résultat dans le champ, ou fait les clics « prendre puis déposer » d'une association. Il ne clique jamais sur Valider : c'est toi qui vérifies.
+- **Exercice suivant** : relit la même zone, une fois que tu es passé à la question suivante.
+- Le champ **Précision** sert à guider l'IA, par exemple « réponds en hexadécimal ».
+
 ## Raccourcis
 
-**F5** lancer · **F8** arrêter · **F9** fin d'enregistrement · **Ctrl+S** enregistrer · **Ctrl+Z** annuler · **Suppr** supprimer l'étape · **souris dans le coin haut-gauche** = arrêt d'urgence
+**F5** lancer · **F7** résoudre un exercice · **F8** arrêter · **F9** fin d'enregistrement · **Ctrl+S** enregistrer · **Ctrl+Z** annuler · **Suppr** supprimer l'étape · **souris dans le coin haut-gauche** = arrêt d'urgence
 
 ## Bon à savoir
 

@@ -380,6 +380,210 @@ class MiniBar:
             self.win = None
 
 
+class SolvePanel:
+    """Fenêtre flottante : lit l'exercice d'une zone, affiche la solution expliquée et peut la saisir."""
+    ALLOWED = {"click", "click_text", "type", "drag", "key", "wait"}
+
+    def __init__(self, app):
+        self.app, self.win, self.zone, self.result, self.busy = app, None, None, None, False
+
+    # ---- construction ----
+    def build(self):
+        a = self.app
+        w = ctk.CTkToplevel(a.root, fg_color=C["cream"])
+        w.title("Zéphyr · Exercice")
+        w.attributes("-topmost", True)
+        sw = w.winfo_screenwidth()
+        w.geometry(f"470x700+{sw - 500}+30")
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        head = ctk.CTkFrame(w, fg_color="transparent")
+        head.pack(fill="x", padx=20, pady=(18, 6))
+        ctk.CTkLabel(head, text="", image=ICON("school", "violet", 22), width=46, height=46, corner_radius=14,
+                     fg_color=C["lilas_soft"]).pack(side="left")
+        t = ctk.CTkFrame(head, fg_color="transparent")
+        t.pack(side="left", padx=12, fill="x", expand=True)
+        label(t, "Exercice", 20, "display", "ink", anchor="w").pack(fill="x")
+        self.sub = label(t, "", 12, anchor="w")
+        self.sub.pack(fill="x")
+
+        hint = ctk.CTkFrame(w, fg_color="transparent")
+        hint.pack(fill="x", padx=20, pady=(4, 0))
+        self.hint = entry(hint, placeholder_text="Précision (facultatif) : ex. « réponds en binaire »")
+        self.hint.pack(fill="x")
+        self.hint.bind("<Return>", lambda _e: self.again())
+
+        card = ctk.CTkFrame(w, fg_color=C["sage_soft"], corner_radius=14)
+        card.pack(fill="x", padx=20, pady=(12, 0))
+        label(card, "RÉPONSE", 11, "bold", "sage_ink", anchor="w").pack(fill="x", padx=14, pady=(10, 0))
+        self.answer = ctk.CTkTextbox(card, height=64, font=F(16, "bold"), fg_color=C["sage_soft"],
+                                     text_color=C["ink"], border_width=0, wrap="word")
+        self.answer.pack(fill="x", padx=8, pady=(0, 8))
+
+        label(w, "EXPLICATION", 11, "bold", anchor="w").pack(fill="x", padx=22, pady=(12, 4))
+        self.expl = ctk.CTkTextbox(w, height=220, font=F(13), fg_color=C["card"], text_color=C["ink"],
+                                   corner_radius=12, border_width=1, border_color=C["line"], wrap="word")
+        self.expl.pack(fill="both", expand=True, padx=20)
+
+        label(w, "SAISIE À L'ÉCRAN", 11, "bold", anchor="w").pack(fill="x", padx=22, pady=(12, 2))
+        self.acts = label(w, "", 12, color="ink_soft", anchor="w", justify="left", wraplength=420)
+        self.acts.pack(fill="x", padx=22)
+
+        foot = ctk.CTkFrame(w, fg_color="transparent")
+        foot.pack(fill="x", padx=20, pady=(12, 6))
+        self.b_apply = primary(foot, "Saisir la réponse", "click", self.apply)
+        self.b_apply.pack(side="left", fill="x", expand=True)
+        self.b_copy = secondary(foot, "Copier", "copy", self.copy, width=100)
+        self.b_copy.pack(side="left", padx=(8, 0))
+        foot2 = ctk.CTkFrame(w, fg_color="transparent")
+        foot2.pack(fill="x", padx=20, pady=(0, 16))
+        self.b_again = secondary(foot2, "Exercice suivant", "loop", self.again)
+        self.b_again.pack(side="left", fill="x", expand=True)
+        Tip(self.b_again, "Relit la même zone (après être passé à la question suivante)")
+        self.b_new = secondary(foot2, "Nouvelle zone (F7)", "crop", self.app.solve_start)
+        self.b_new.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.win = w
+
+    def close(self):
+        if self.win:
+            self.win.destroy()
+        self.win = None
+
+    def _set(self, box, text):
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+
+    def _buttons(self, on):
+        st = "normal" if on else "disabled"
+        for b in (self.b_apply, self.b_copy, self.b_again, self.b_new):
+            b.configure(state=st)
+        if on and not self.screen_steps():
+            self.b_apply.configure(state="disabled")
+
+    # ---- résolution ----
+    def solve(self, img, box):
+        if self.busy:
+            return
+        if not self.win:
+            self.build()
+        self.win.deiconify()
+        self.win.lift()
+        self.zone, self.result, self.busy = box, None, True
+        self.sub.configure(text=f"Zone {box[2] - box[0]}×{box[3] - box[1]} px · {self.app.ai.label} réfléchit…")
+        self._set(self.answer, "Je lis l'exercice…")
+        self._set(self.expl, "")
+        self.acts.configure(text="")
+        self._buttons(False)
+        hint = self.hint.get().strip()
+
+        def work():
+            try:
+                r = self.app.ai.solve(img, hint)
+                self.app.ui(lambda: self.show(r))
+            except Exception as e:
+                msg = str(e)
+                self.app.ui(lambda: self.fail(msg))
+        threading.Thread(target=work, daemon=True).start()
+
+    def fail(self, msg):
+        self.busy = False
+        if not self.win:
+            return
+        self._set(self.answer, "Impossible de résoudre")
+        self._set(self.expl, msg)
+        self.sub.configure(text="Erreur")
+        self._buttons(True)
+        self.b_apply.configure(state="disabled")
+
+    def show(self, r):
+        self.busy = False
+        self.result = r
+        if not self.win:
+            return
+        conf = r.get("confidence")
+        types_fr = {"qcm": "QCM", "calcul": "Calcul", "texte": "Question", "association": "Association"}
+        sub = types_fr.get(str(r.get("type")), "Exercice")
+        if isinstance(conf, (int, float)):
+            sub += f" · confiance {int(conf * 100)} %"
+        self.sub.configure(text=sub, text_color=C["rose"] if isinstance(conf, (int, float)) and conf < 0.6
+                           else C["muted"])
+        self._set(self.answer, str(r.get("answer", "")).strip() or "—")
+        q = str(r.get("question", "")).strip()
+        self._set(self.expl, (f"{q}\n\n" if q else "") + str(r.get("explanation", "")).strip())
+        steps = self.screen_steps()
+        lines = [f"{i + 1}. {title(st)}" for i, st in enumerate(s for s in steps if s["type"] != "wait")]
+        self.acts.configure(text="\n".join(lines[:8]) + ("\n…" if len(lines) > 8 else "") if lines
+                            else "Rien à saisir : la réponse est à recopier ou à lire.")
+        self._buttons(True)
+        self.app.log(f"🎓 Exercice résolu : {short(r.get('answer', ''), 60)}")
+        if steps and self.app.var_auto_solve.get():
+            self.apply()
+
+    def screen_steps(self):
+        """Actions de l'IA converties en étapes Zéphyr, en coordonnées écran."""
+        if not self.result or not self.zone:
+            return []
+        x0, y0, x1, y1 = self.zone
+        out = []
+        for a in self.result.get("actions") or []:
+            if not isinstance(a, dict) or a.get("type") not in self.ALLOWED:
+                continue
+            st = dict(a)
+            for k in ("x", "to_x"):
+                if isinstance(st.get(k), (int, float)):
+                    st[k] = int(st[k]) + x0
+            for k in ("y", "to_y"):
+                if isinstance(st.get(k), (int, float)):
+                    st[k] = int(st[k]) + y0
+            if st["type"] == "click_text":
+                st.update(region=[x0, y0, x1 - x0, y1 - y0], timeout=2)
+            if st["type"] in ("click", "drag") and st.get("x") is None:
+                continue
+            out.append(st)
+        return out
+
+    def apply(self):
+        steps = self.screen_steps()
+        if not steps or (self.app.runner and self.app.runner.is_alive()):
+            return
+        self.win.withdraw()
+        if self.app.root.state() == "normal":
+            self.app.root.iconify()
+
+        def done(ok):
+            def fin():
+                if self.win:
+                    self.win.deiconify()
+                    self.sub.configure(text="Réponse saisie ✓ — vérifie puis valide toi-même" if ok
+                                       else "La saisie n'a pas abouti (voir le journal)",
+                                       text_color=C["sage_ink"] if ok else C["rose"])
+            self.app.ui(fin)
+
+        def go():
+            self.app.runner = Runner({"name": "Exercice", "steps": steps}, self.app.vision, self.app.log,
+                                     recovery=False, base_dir=self.app.base_dir, on_done=done)
+            self.app.runner.start()
+        self.app.root.after(350, go)
+
+    def again(self):
+        if not self.zone or self.busy:
+            return
+        self.win.withdraw()
+
+        def shoot():
+            x0, y0, x1, y1 = self.zone
+            img = self.app.vision.screenshot((x0, y0, x1 - x0, y1 - y0))
+            self.solve(img, self.zone)
+        self.app.root.after(300, shoot)
+
+    def copy(self):
+        if self.result:
+            self.app.root.clipboard_clear()
+            self.app.root.clipboard_append(str(self.result.get("answer", "")))
+            self.sub.configure(text="Réponse copiée ✓", text_color=C["sage_ink"])
+
+
 # ======================= application =======================
 class App:
     def __init__(self, root):
@@ -396,6 +600,7 @@ class App:
         self.advanced = False
         self.runner = self.recorder = None
         self.minibar = MiniBar(root, self.stop_all)
+        self.solver = None
 
         init_fonts(root)
         self.build()
@@ -457,6 +662,8 @@ class App:
             self.runner.stop()
         elif key == keyboard.Key.f9 and self.recorder and self.recorder.running:
             self.ui(self.stop_record)
+        elif key == keyboard.Key.f7:
+            self.ui(self.solve_start)
 
     def stop_all(self):
         if self.recorder and self.recorder.running:
@@ -508,6 +715,8 @@ class App:
         nav("save_as", "Enregistrer sous…", lambda: self.save(True))
         ctk.CTkFrame(side, height=1, width=34, fg_color=C["ink_soft"]).pack(pady=10)
         nav("undo", "Annuler (Ctrl+Z)", self.undo)
+        ctk.CTkFrame(side, height=1, width=34, fg_color=C["ink_soft"]).pack(pady=10)
+        nav("school", "Résoudre un exercice (F7)", self.solve_start)
         b = ctk.CTkButton(side, text="", image=ICON("settings", "cream", 20), width=46, height=46,
                           corner_radius=14, fg_color="transparent", hover_color=C["ink_soft"], command=self.settings)
         b.pack(side="bottom", pady=16)
@@ -575,7 +784,7 @@ class App:
         self.status_lbl = label(status, "", 12, color="ink_soft", anchor="w")
         self.status_lbl.pack(side="left", fill="x", expand=True)
         self.status_lbl.bind("<Button-1>", lambda _: self.show_tab("Journal"))
-        label(status, "F8 stop · F9 fin d'enregistrement · souris en haut à gauche = arrêt d'urgence",
+        label(status, "F7 exercice · F8 stop · F9 fin d'enregistrement · coin haut-gauche = arrêt d'urgence",
               11).pack(side="right", padx=20)
 
         r.bind("<Control-z>", lambda e: None if self._typing(e) else self.undo())
@@ -1261,50 +1470,18 @@ class App:
 
     def capture_image(self, holder=None, key="image"):
         self.commit_inspector()
-        self.root.withdraw()
-        self.root.after(350, lambda: self._overlay(holder, key))
 
-    def _overlay(self, holder, key):
-        from PIL import ImageEnhance, ImageTk
-        shot = pyautogui.screenshot()
-        top = tk.Toplevel(self.root)
-        top.attributes("-fullscreen", True)
-        top.attributes("-topmost", True)
-        photo = ImageTk.PhotoImage(ImageEnhance.Brightness(shot).enhance(0.55))
-        c = tk.Canvas(top, cursor="cross", highlightthickness=0, bg=C["ink"])
-        c.pack(fill="both", expand=True)
-        c.create_image(0, 0, image=photo, anchor="nw")
-        c.photo = photo
-        c.create_rectangle(shot.width // 2 - 260, 18, shot.width // 2 + 260, 60, fill=C["ink"], outline="")
-        c.create_text(shot.width // 2, 39, text="Encadre l'élément à reconnaître  ·  Échap pour annuler",
-                      fill=C["cream"], font=(FAM.get("bold", "Segoe UI"), 14))
-        state = {}
-
-        def press(e):
-            state["x0"], state["y0"] = e.x, e.y
-            state["rect"] = c.create_rectangle(e.x, e.y, e.x, e.y, outline=C["lilas"], width=2)
-
-        def drag(e):
-            if "rect" in state:
-                c.coords(state["rect"], state["x0"], state["y0"], e.x, e.y)
-
-        def close():
-            top.destroy()
-            self.root.deiconify()
-
-        def release(e):
-            x1, x2 = sorted((state.get("x0", e.x), e.x))
-            y1, y2 = sorted((state.get("y0", e.y), e.y))
-            close()
-            if x2 - x1 < 5 or y2 - y1 < 5:
+        def done(shot, box):
+            if not box:
                 return
+            x1, y1, x2, y2 = box
             d = os.path.join(self.base_dir, "img")
             os.makedirs(d, exist_ok=True)
             n = len(os.listdir(d)) + 1
             while os.path.exists(os.path.join(d, f"capture_{n}.png")):
                 n += 1
             rel = f"img/capture_{n}.png"
-            shot.crop((x1, y1, x2, y2)).save(os.path.join(self.base_dir, rel))
+            shot.crop(box).save(os.path.join(self.base_dir, rel))
             self.push()
             if holder is not None:
                 holder[key] = rel
@@ -1316,6 +1493,48 @@ class App:
                 self.insert_steps([{"type": "click_image", "image": rel, "confidence": 0.8, "timeout": 10,
                                     "x": (x1 + x2) // 2, "y": (y1 + y2) // 2}])
             self.log(f"✂ Image enregistrée : {rel}")
+        self.select_region(done, "Encadre l'élément à reconnaître")
+
+    def select_region(self, on_done, prompt, restore=True):
+        """Assombrit l'écran, laisse encadrer une zone, puis appelle on_done(capture, (x1, y1, x2, y2) | None)."""
+        was_visible = self.root.state() == "normal"
+        self.root.withdraw()
+        self.root.after(350, lambda: self._overlay(on_done, prompt, restore and was_visible))
+
+    def _overlay(self, on_done, prompt, restore):
+        from PIL import ImageEnhance, ImageTk
+        shot = pyautogui.screenshot()
+        top = tk.Toplevel(self.root)
+        top.attributes("-fullscreen", True)
+        top.attributes("-topmost", True)
+        photo = ImageTk.PhotoImage(ImageEnhance.Brightness(shot).enhance(0.55))
+        c = tk.Canvas(top, cursor="cross", highlightthickness=0, bg=C["ink"])
+        c.pack(fill="both", expand=True)
+        c.create_image(0, 0, image=photo, anchor="nw")
+        c.photo = photo
+        c.create_rectangle(shot.width // 2 - 280, 18, shot.width // 2 + 280, 60, fill=C["ink"], outline="")
+        c.create_text(shot.width // 2, 39, text=f"{prompt}  ·  Échap pour annuler",
+                      fill=C["cream"], font=(FAM.get("bold", "Segoe UI"), 14))
+        state = {}
+
+        def press(e):
+            state["x0"], state["y0"] = e.x, e.y
+            state["rect"] = c.create_rectangle(e.x, e.y, e.x, e.y, outline=C["lilas"], width=2)
+
+        def drag(e):
+            if "rect" in state:
+                c.coords(state["rect"], state["x0"], state["y0"], e.x, e.y)
+
+        def close(box=None):
+            top.destroy()
+            if restore:
+                self.root.deiconify()
+            on_done(shot, box)
+
+        def release(e):
+            x1, x2 = sorted((state.get("x0", e.x), e.x))
+            y1, y2 = sorted((state.get("y0", e.y), e.y))
+            close((x1, y1, x2, y2) if x2 - x1 >= 5 and y2 - y1 >= 5 else None)
 
         c.bind("<ButtonPress-1>", press)
         c.bind("<B1-Motion>", drag)
@@ -1323,7 +1542,33 @@ class App:
         top.bind("<Escape>", lambda _: close())
         top.focus_force()
 
-    # ================= fichiers =================
+    # ================= résolution d'exercice (F7) =================
+    def solve_start(self):
+        if (self.runner and self.runner.is_alive()) or (self.recorder and self.recorder.running):
+            return
+        if not self.ai.available:
+            self.show_tab("Assistant")
+            self.bubble("zephyr", "Pour résoudre un exercice, il me faut une clé IA (Gemini gratuite ou Claude).",
+                        ("Ouvrir les paramètres", "settings", self.settings))
+            self.root.deiconify()
+            return
+        if self.solver and self.solver.win:
+            self.solver.win.withdraw()
+
+        def done(shot, box):
+            if not box:
+                if self.solver and self.solver.win:
+                    self.solver.win.deiconify()
+                return
+            self.solver_open().solve(shot.crop(box), box)
+        self.select_region(done, "Encadre l'exercice à résoudre", restore=False)
+
+    def solver_open(self):
+        if not self.solver:
+            self.solver = SolvePanel(self)
+        return self.solver
+
+    # ================= fichiers =================    # ================= fichiers =================
     def confirm_discard(self):
         if not self.dirty or not self.scenario["steps"]:
             return True
@@ -1474,11 +1719,15 @@ class App:
         switch(p, "Réduire Zéphyr pendant l'exécution", self.var_minimize).pack(anchor="w", padx=18, pady=4)
         self.var_rec_img = tk.BooleanVar(value=True)
         switch(p, "Macro : capturer l'image de chaque clic", self.var_rec_img).pack(anchor="w", padx=18, pady=4)
+        self.var_auto_solve = tk.BooleanVar(value=self.config.get("auto_apply_solution", False))
+        switch(p, "Exercices : saisir la réponse tout de suite", self.var_auto_solve,
+               lambda: (self.config.__setitem__("auto_apply_solution", self.var_auto_solve.get()),
+                        self.save_config())).pack(anchor="w", padx=18, pady=4)
 
         card = ctk.CTkFrame(p, fg_color=C["sage_soft"], corner_radius=14)
         card.pack(fill="x", padx=16, pady=(22, 8))
         label(card, "RACCOURCIS", 11, "bold", "sage_ink", anchor="w").pack(fill="x", padx=14, pady=(12, 4))
-        for k, v in (("F5", "lancer"), ("F8", "arrêter l'exécution"), ("F9", "terminer l'enregistrement"),
+        for k, v in (("F5", "lancer"), ("F7", "résoudre un exercice"), ("F8", "arrêter l'exécution"), ("F9", "terminer l'enregistrement"),
                      ("Ctrl+Z", "annuler"), ("↖ coin", "arrêt d'urgence (souris en haut à gauche)")):
             r = ctk.CTkFrame(card, fg_color="transparent")
             r.pack(fill="x", padx=14, pady=2)

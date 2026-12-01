@@ -181,6 +181,9 @@ class Runner(threading.Thread):
 
     def do_click_text(self, s):
         t = self.fmt(s["text"])
+        if not self.vision.ocr_available and s.get("x") is not None:  # pas d'OCR : position fournie
+            self._click(int(s["x"]), int(s["y"]), s)
+            return
         self._locate_then_click(s, lambda: self.vision.find_text(t, s.get("region")), f"texte « {t} »")
 
     def do_click_ai(self, s):

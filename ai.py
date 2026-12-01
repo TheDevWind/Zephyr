@@ -43,6 +43,33 @@ SYSTEM = ("Tu es le moteur de Zéphyr (by Windy Project), un outil d'automatisat
           "Tu réponds UNIQUEMENT avec du JSON valide, sans texte autour.\n\n" + SCHEMA)
 
 
+SOLVE_SYSTEM = """Tu es un professeur particulier expert et rigoureux : mathématiques, physique, réseaux et
+informatique (niveau BTS CIEL : adressage IPv4/IPv6, masques, binaire/hexa, électronique, programmation),
+français, anglais, culture générale. On te montre la capture d'une zone d'écran contenant un exercice.
+1. Lis tout l'énoncé et toutes les propositions visibles.
+2. Résous l'exercice en vérifiant tes calculs (refais-les une seconde fois).
+3. Indique comment saisir la réponse dans l'interface visible.
+Réponds UNIQUEMENT en JSON :
+{"type":"qcm|calcul|texte|association|autre",
+ "question":"énoncé résumé en une phrase",
+ "answer":"réponse finale, courte et directement utilisable",
+ "explanation":"raisonnement étape par étape en français, clair, avec les calculs (texte simple, retours à la ligne autorisés)",
+ "confidence":nombre entre 0 et 1,
+ "actions":[...]}
+Actions possibles (coordonnées = centre de l'élément, en pixels de l'image fournie) :
+- {"type":"click_text","text":"texte exact visible du choix ou du bouton","x":int,"y":int}  ← à préférer pour un QCM
+- {"type":"click","x":int,"y":int}
+- {"type":"type","text":"..."}  (toujours précédé d'un clic sur le champ de saisie)
+- {"type":"drag","x":int,"y":int,"to_x":int,"to_y":int}  (glisser-déposer maintenu)
+- {"type":"key","keys":"tab"}
+- {"type":"wait","seconds":0.3}
+Exercices d'association / « prendre puis déposer » : clique l'élément (click_text ou click), wait 0.3, puis clique sa
+destination, et répète pour chaque paire, sauf si l'interface exige clairement un glisser maintenu (alors drag).
+Ne clique JAMAIS sur Valider / Envoyer / Suivant / Terminer : l'utilisateur vérifie et valide lui-même.
+actions = [] s'il n'y a rien à saisir à l'écran. Si l'énoncé est illisible ou coupé, dis-le dans explanation
+et mets confidence bas."""
+
+
 def parse_json(text):
     m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
     if m:
@@ -113,13 +140,14 @@ class AI:
         img.save(buf, format="PNG")
         return ("img", buf.getvalue()), 1 / f, img.size
 
-    def _ask(self, parts, max_tokens=4096):
+    def _ask(self, parts, max_tokens=4096, system=None):
         """parts : liste de ("img", bytes) / ("txt", str)."""
+        system = system or SYSTEM
         self._need()
         if self.provider == "gemini":
             contents = [types.Part.from_bytes(data=v, mime_type="image/png") if k == "img" else v
                         for k, v in parts]
-            cfg = types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=max_tokens * 2,
+            cfg = types.GenerateContentConfig(system_instruction=system, max_output_tokens=max_tokens * 2,
                                               response_mime_type="application/json")
             models = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
             for i, m in enumerate(models):
@@ -135,7 +163,7 @@ class AI:
             content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                      "data": base64.b64encode(v).decode()}}
                        if k == "img" else {"type": "text", "text": v} for k, v in parts]
-            r = self.client.messages.create(model=self.model, max_tokens=max_tokens, system=SYSTEM,
+            r = self.client.messages.create(model=self.model, max_tokens=max_tokens, system=system,
                                             messages=[{"role": "user", "content": content}])
             text = "".join(b.text for b in r.content if b.type == "text")
         return parse_json(text)
@@ -195,3 +223,24 @@ class AI:
             _rescale(r["steps"], f)
             return r
         return None
+
+    # ---------- résolution d'exercice ----------
+    def solve(self, zone_img, hint=""):
+        """Lit et résout l'exercice visible dans l'image d'une zone de l'écran.
+        Les coordonnées des actions renvoyées sont en pixels de la zone."""
+        w, h = zone_img.size
+        up = 2 if max(w, h) < 700 else 1  # agrandir les petites zones améliore la lecture
+        img = zone_img.resize((w * up, h * up)) if up > 1 else zone_img
+        part, f, size = self._image(img)
+        q = (f"Image de {size[0]}x{size[1]} px montrant un exercice affiché à l'écran."
+             + (f"\nPrécision de l'utilisateur : {hint}" if hint else ""))
+        r = self._ask([part, ("txt", q)], 6000, system=SOLVE_SYSTEM)
+        if not isinstance(r, dict):
+            raise ValueError("réponse IA inattendue")
+        k = f / up
+        for a in r.get("actions") or []:
+            for key in ("x", "y", "to_x", "to_y"):
+                if isinstance(a.get(key), (int, float)):
+                    a[key] = int(a[key] * k)
+        r.setdefault("actions", [])
+        return r
