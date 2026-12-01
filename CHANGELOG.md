@@ -1,5 +1,14 @@
 # Journal des versions de Zéphyr
 
+## 1.2.0 — 1er décembre 2026
+- Nouveau : enchaîner les questions. Zéphyr lit la question, répond, passe à la suivante… jusqu'à la fin du questionnaire
+- Passage à la question suivante au choix : bouton (par son texte), touche Entrée, bouton trouvé par l'IA, ou automatique
+- Profil « humain » pour tester les questionnaires à vérification statistique : temps de réponse aléatoire et taux d'erreurs volontaires (réponses fausses mais plausibles)
+- S'arrête tout seul en fin de questionnaire, si la question ne change plus, ou avec F8
+- Export CSV de chaque session (question, réponse donnée, bonne réponse, erreur volontaire, temps) dans Documents › Zéphyr › sessions
+- Clic sur texte plus fiable pour les choix très courts (« 8 », « B »)
+- L'IA redemande automatiquement si sa réponse est mal formée
+
 ## 1.1.0 — 1er décembre 2026
 - Nouveau : résolution d'exercice. Appuie sur F7 (ou clique sur l'icône du chapeau), encadre un exercice à l'écran et l'IA le résout
 - Une réponse expliquée étape par étape : maths, QCM, réseau / info BTS, questions de texte

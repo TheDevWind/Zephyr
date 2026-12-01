@@ -55,8 +55,13 @@ Réponds UNIQUEMENT en JSON :
  "answer":"réponse finale, courte et directement utilisable",
  "explanation":"raisonnement étape par étape en français, clair, avec les calculs (texte simple, retours à la ligne autorisés)",
  "confidence":nombre entre 0 et 1,
- "actions":[...]}
-Actions possibles (coordonnées = centre de l'élément, en pixels de l'image fournie) :
+ "actions":[...],
+ "wrong_answer":"une réponse fausse mais plausible (erreur typique d'élève)",
+ "wrong_actions":[... mêmes types d'actions, pour saisir cette réponse fausse ...]}
+Si l'écran affiche une fin de questionnaire (score, résultats, « terminé », remerciements) et plus aucune
+question, réponds {"type":"fin","answer":"","explanation":"ce qui est affiché","actions":[]}.
+Actions possibles (coordonnées = centre de l'élément, en pixels de l'image fournie). x et y sont OBLIGATOIRES
+sur chaque click_text, y compris dans wrong_actions, et doivent viser précisément la case ou le texte du choix :
 - {"type":"click_text","text":"texte exact visible du choix ou du bouton","x":int,"y":int}  ← à préférer pour un QCM
 - {"type":"click","x":int,"y":int}
 - {"type":"type","text":"..."}  (toujours précédé d'un clic sur le champ de saisie)
@@ -234,11 +239,18 @@ class AI:
         part, f, size = self._image(img)
         q = (f"Image de {size[0]}x{size[1]} px montrant un exercice affiché à l'écran."
              + (f"\nPrécision de l'utilisateur : {hint}" if hint else ""))
-        r = self._ask([part, ("txt", q)], 6000, system=SOLVE_SYSTEM)
-        if not isinstance(r, dict):
+        for attempt in range(3):  # l'IA renvoie parfois un JSON mal formé : on redemande
+            try:
+                r = self._ask([part, ("txt", q)], 6000, system=SOLVE_SYSTEM)
+                if isinstance(r, dict):
+                    break
+            except ValueError:
+                if attempt == 2:
+                    raise
+        else:
             raise ValueError("réponse IA inattendue")
         k = f / up
-        for a in r.get("actions") or []:
+        for a in (r.get("actions") or []) + (r.get("wrong_actions") or []):
             for key in ("x", "y", "to_x", "to_y"):
                 if isinstance(a.get(key), (int, float)):
                     a[key] = int(a[key] * k)

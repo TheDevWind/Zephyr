@@ -59,6 +59,7 @@ Appuie sur **F7** n'importe où, ou clique sur l'icône du chapeau dans la barre
 - **Saisir la réponse** : Zéphyr coche le bon choix d'un QCM, tape le résultat dans le champ, ou fait les clics « prendre puis déposer » d'une association. Il ne clique jamais sur Valider : c'est toi qui vérifies.
 - **Exercice suivant** : relit la même zone, une fois que tu es passé à la question suivante.
 - Le champ **Précision** sert à guider l'IA, par exemple « réponds en hexadécimal ».
+- **Enchaîner les questions…** : Zéphyr répond question après question et clique « Suivant » tout seul. Pour tester un questionnaire à vérification statistique, règle le temps de réponse aléatoire (minimum et maximum) et le pourcentage d'erreurs volontaires. Chaque session est enregistrée en CSV dans `Documents\Zéphyr\sessions`.
 
 ## Raccourcis
 

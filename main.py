@@ -60,7 +60,7 @@ from PIL import Image  # noqa: E402
 from pynput import keyboard  # noqa: E402
 
 from ai import AI  # noqa: E402
-from engine import Runner  # noqa: E402
+from engine import Runner, StepFailed, Stopped  # noqa: E402
 from recorder import Recorder  # noqa: E402
 
 # ======================= Windy Design System =======================
@@ -380,9 +380,133 @@ class MiniBar:
             self.win = None
 
 
+SOLVE_ALLOWED = {"click", "click_text", "type", "drag", "key", "wait"}
+
+
+def to_screen(actions, zone):
+    """Actions de l'IA (pixels de la zone) -> étapes Zéphyr en coordonnées écran."""
+    x0, y0, x1, y1 = zone
+    out = []
+    for a in actions or []:
+        if not isinstance(a, dict) or a.get("type") not in SOLVE_ALLOWED:
+            continue
+        st = dict(a)
+        for k in ("x", "to_x"):
+            if isinstance(st.get(k), (int, float)):
+                st[k] = int(st[k]) + x0
+        for k in ("y", "to_y"):
+            if isinstance(st.get(k), (int, float)):
+                st[k] = int(st[k]) + y0
+        if st["type"] == "click_text":
+            st.update(region=[x0, y0, x1 - x0, y1 - y0], timeout=2)
+        if st["type"] in ("click", "drag") and st.get("x") is None:
+            continue
+        out.append(st)
+    return out
+
+
+def img_signature(img):
+    w, h = img.size
+    k = min(1.0, 400 / max(w, h))
+    return list(img.convert("L").resize((max(1, int(w * k)), max(1, int(h * k)))).getdata())
+
+
+def same_screen(a, b):
+    """Vrai si moins de 0,2 % des pixels ont nettement changé (la question n'a pas bougé)."""
+    if a is None or b is None or len(a) != len(b):
+        return False
+    changed = sum(1 for x, y in zip(a, b) if abs(x - y) > 24)
+    return changed / len(a) < 0.002
+
+
+class ChainRunner(threading.Thread):
+    """Enchaîne : lire la zone → résoudre → saisir → passer à la suivante, avec un profil « humain »."""
+
+    def __init__(self, app, zone, opts, on_progress, on_done):
+        super().__init__(daemon=True)
+        self.app, self.zone, self.o = app, zone, opts
+        self.on_progress, self.on_done = on_progress, on_done
+        self.r = Runner({"name": "Enchaînement", "steps": []}, app.vision, app.log, recovery=False,
+                        base_dir=app.base_dir)
+        self.rows = []
+
+    def stop(self):
+        self.r.stop()
+
+    def run(self):
+        import csv
+        import random
+        import time as _t
+        o, zone = self.o, self.zone
+        x0, y0, x1, y1 = zone
+        reason, prev = "nombre de questions atteint", None
+        try:
+            for n in range(1, int(o["max"]) + 1):
+                self.r.check()
+                img = self.app.vision.screenshot((x0, y0, x1 - x0, y1 - y0))
+                sig = img_signature(img)
+                if same_screen(sig, prev):
+                    reason = "la question n'a pas changé après « suivant » (bouton introuvable ?)"
+                    break
+                t0 = _t.time()
+                self.on_progress(n, "lecture de la question…", None)
+                res = self.app.ai.solve(img, o.get("hint", ""))
+                if res.get("type") == "fin":
+                    reason = "fin du questionnaire détectée"
+                    break
+                wrong = bool(res.get("wrong_actions")) and random.random() < o["error_rate"] / 100
+                steps = to_screen(res.get("wrong_actions") if wrong else res.get("actions"), zone)
+                answer = res.get("wrong_answer") if wrong else res.get("answer")
+                target = random.uniform(o["tmin"], max(o["tmin"], o["tmax"]))
+                self.on_progress(n, f"réponse « {short(answer, 40)} »" + (" (erreur volontaire)" if wrong else ""),
+                                 res)
+                wait = target - (_t.time() - t0)
+                if wait > 0:
+                    self.r.sleep(wait, scaled=False)
+                self.r.run_steps(steps, allow_recovery=False)
+                self.r.sleep(0.4, scaled=False)
+                self.go_next()
+                spent = round(_t.time() - t0, 1)
+                self.rows.append({"n": n, "question": res.get("question", ""), "reponse_donnee": answer,
+                                  "bonne_reponse": res.get("answer", ""), "erreur_volontaire": "oui" if wrong else "non",
+                                  "confiance": res.get("confidence", ""), "temps_s": spent})
+                self.r.sleep(o["after"], scaled=False)
+                prev = sig
+        except Stopped:
+            reason = "arrêté (F8)"
+        except StepFailed as e:
+            reason = f"échec : {e}"
+        except Exception as e:
+            reason = f"erreur : {e}"
+        path = None
+        if self.rows:
+            d = os.path.join(SCEN_DIR, "sessions")
+            os.makedirs(d, exist_ok=True)
+            path = os.path.join(d, _t.strftime("session_%Y%m%d_%H%M%S.csv"))
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.DictWriter(f, fieldnames=list(self.rows[0]), delimiter=";")
+                w.writeheader()
+                w.writerows(self.rows)
+        self.on_done(self.rows, reason, path)
+
+    def go_next(self):
+        o = self.o
+        mode = o["next_mode"]
+        if mode == "text" and o["next_text"].strip():
+            self.r.execute({"type": "click_text", "text": o["next_text"].strip(), "timeout": 5})
+        elif mode == "enter":
+            self.r.execute({"type": "key", "keys": "enter"})
+        elif mode == "ai":
+            pos = self.app.ai.locate("le bouton pour valider ou passer à la question suivante",
+                                     self.app.vision.screenshot())
+            if not pos:
+                raise StepFailed("bouton « suivant » introuvable")
+            self.r._click(pos[0], pos[1], {})
+        # mode "none" : le questionnaire passe tout seul à la suite
+
+
 class SolvePanel:
     """Fenêtre flottante : lit l'exercice d'une zone, affiche la solution expliquée et peut la saisir."""
-    ALLOWED = {"click", "click_text", "type", "drag", "key", "wait"}
 
     def __init__(self, app):
         self.app, self.win, self.zone, self.result, self.busy = app, None, None, None, False
@@ -394,7 +518,7 @@ class SolvePanel:
         w.title("Zéphyr · Exercice")
         w.attributes("-topmost", True)
         sw = w.winfo_screenwidth()
-        w.geometry(f"470x700+{sw - 500}+30")
+        w.geometry(f"470x750+{sw - 500}+20")
         w.protocol("WM_DELETE_WINDOW", self.close)
         head = ctk.CTkFrame(w, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(18, 6))
@@ -441,6 +565,8 @@ class SolvePanel:
         Tip(self.b_again, "Relit la même zone (après être passé à la question suivante)")
         self.b_new = secondary(foot2, "Nouvelle zone (F7)", "crop", self.app.solve_start)
         self.b_new.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.b_chain = primary(w, "Enchaîner les questions…", "repeat", self.chain_dialog, height=38)
+        self.b_chain.pack(fill="x", padx=20, pady=(0, 18))
         self.win = w
 
     def close(self):
@@ -456,7 +582,7 @@ class SolvePanel:
 
     def _buttons(self, on):
         st = "normal" if on else "disabled"
-        for b in (self.b_apply, self.b_copy, self.b_again, self.b_new):
+        for b in (self.b_apply, self.b_copy, self.b_again, self.b_new, self.b_chain):
             b.configure(state=st)
         if on and not self.screen_steps():
             self.b_apply.configure(state="disabled")
@@ -524,24 +650,7 @@ class SolvePanel:
         """Actions de l'IA converties en étapes Zéphyr, en coordonnées écran."""
         if not self.result or not self.zone:
             return []
-        x0, y0, x1, y1 = self.zone
-        out = []
-        for a in self.result.get("actions") or []:
-            if not isinstance(a, dict) or a.get("type") not in self.ALLOWED:
-                continue
-            st = dict(a)
-            for k in ("x", "to_x"):
-                if isinstance(st.get(k), (int, float)):
-                    st[k] = int(st[k]) + x0
-            for k in ("y", "to_y"):
-                if isinstance(st.get(k), (int, float)):
-                    st[k] = int(st[k]) + y0
-            if st["type"] == "click_text":
-                st.update(region=[x0, y0, x1 - x0, y1 - y0], timeout=2)
-            if st["type"] in ("click", "drag") and st.get("x") is None:
-                continue
-            out.append(st)
-        return out
+        return to_screen(self.result.get("actions"), self.zone)
 
     def apply(self):
         steps = self.screen_steps()
@@ -576,6 +685,148 @@ class SolvePanel:
             img = self.app.vision.screenshot((x0, y0, x1 - x0, y1 - y0))
             self.solve(img, self.zone)
         self.app.root.after(300, shoot)
+
+    # ---- enchaînement ----
+    def chain_dialog(self):
+        cfg = {"max": 20, "next_mode": "text", "next_text": "Suivant", "tmin": 4.0, "tmax": 12.0,
+               "error_rate": 0, "after": 1.5}
+        cfg.update(self.app.config.get("chain", {}))
+        d = ctk.CTkToplevel(self.app.root, fg_color=C["cream"])
+        d.title("Enchaîner les questions")
+        d.attributes("-topmost", True)
+        d.geometry(f"480x660+{self.win.winfo_rootx() - 500 if self.win else 300}+40")
+        d.resizable(False, False)
+        label(d, "Enchaîner les questions", 20, "display", "ink", anchor="w").pack(fill="x", padx=24, pady=(20, 0))
+        label(d, "Zéphyr lit la zone, répond, passe à la suivante… jusqu'à la fin. F8 pour arrêter.", 12,
+              anchor="w", wraplength=430, justify="left").pack(fill="x", padx=24)
+        body = ctk.CTkScrollableFrame(d, fg_color="transparent", scrollbar_button_color=C["lilas"])
+        body.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+
+        section(body, "Passer à la question suivante")
+        modes = {"text": "Cliquer un bouton", "enter": "Touche Entrée", "ai": "L'IA trouve le bouton",
+                 "none": "Automatique"}
+        rev = {v: k for k, v in modes.items()}
+        mv = tk.StringVar(value=modes.get(cfg["next_mode"], modes["text"]))
+        ctk.CTkSegmentedButton(body, values=list(modes.values()), variable=mv, font=F(11, "bold"), height=32,
+                               selected_color=C["violet"], selected_hover_color=C["violet_hover"],
+                               unselected_color=C["lilas_soft"], unselected_hover_color=C["lilas"],
+                               fg_color=C["lilas_soft"], text_color=C["ink"]).pack(fill="x", padx=18)
+        f = ctk.CTkFrame(body, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(8, 0))
+        label(f, "Texte du bouton (mode « Cliquer un bouton »)", 12, "bold", "ink_soft", anchor="w").pack(fill="x")
+        e_next = entry(f, cfg["next_text"])
+        e_next.pack(fill="x", pady=(4, 0))
+
+        def num_row(parent, text, val, hint=None):
+            r = ctk.CTkFrame(parent, fg_color="transparent")
+            r.pack(fill="x", padx=18, pady=(8, 0))
+            label(r, text, 12, "bold", "ink_soft", anchor="w").pack(fill="x")
+            if hint:
+                label(r, hint, 11, anchor="w", wraplength=400, justify="left").pack(fill="x")
+            e = entry(r, val, width=110)
+            e.pack(anchor="w", pady=(4, 0))
+            return e
+
+        section(body, "Profil « humain »")
+        rr = ctk.CTkFrame(body, fg_color="transparent")
+        rr.pack(fill="x", padx=18)
+        label(rr, "Temps de réponse par question (secondes)", 12, "bold", "ink_soft", anchor="w").pack(fill="x")
+        label(rr, "Tiré au hasard entre le minimum et le maximum.", 11, anchor="w").pack(fill="x")
+        r2 = ctk.CTkFrame(rr, fg_color="transparent")
+        r2.pack(anchor="w", pady=(4, 0))
+        e_tmin, e_tmax = entry(r2, cfg["tmin"], width=80), entry(r2, cfg["tmax"], width=80)
+        label(r2, "de", 12).pack(side="left", padx=(0, 6))
+        e_tmin.pack(side="left")
+        label(r2, "à", 12).pack(side="left", padx=6)
+        e_tmax.pack(side="left")
+        er = ctk.CTkFrame(body, fg_color="transparent")
+        er.pack(fill="x", padx=18, pady=(10, 0))
+        label(er, "Erreurs volontaires", 12, "bold", "ink_soft", anchor="w").pack(fill="x")
+        label(er, "Part des questions où Zéphyr donne exprès une réponse fausse plausible.", 11,
+              anchor="w").pack(fill="x")
+        rowe = ctk.CTkFrame(er, fg_color="transparent")
+        rowe.pack(fill="x", pady=(4, 0))
+        val = label(rowe, f"{int(cfg['error_rate'])} %", 12, "bold", "violet", width=48)
+        sl = ctk.CTkSlider(rowe, from_=0, to=60, number_of_steps=60, button_color=C["violet"],
+                           button_hover_color=C["violet_hover"], progress_color=C["lilas"], fg_color=C["line"],
+                           command=lambda v: val.configure(text=f"{int(v)} %"))
+        sl.set(cfg["error_rate"])
+        sl.pack(side="left", fill="x", expand=True)
+        val.pack(side="left", padx=6)
+
+        section(body, "Limites")
+        e_max = num_row(body, "Nombre maximum de questions", cfg["max"],
+                        "S'arrête aussi tout seul en fin de questionnaire, ou si la question ne change plus.")
+        e_after = num_row(body, "Pause après « suivant » (secondes)", cfg["after"],
+                          "Le temps que la page suivante se charge.")
+        label(body, "Un fichier CSV (temps, réponses, erreurs volontaires) est enregistré dans "
+                    "Documents › Zéphyr › sessions, pour comparer avec tes statistiques.", 11, anchor="w",
+              wraplength=420, justify="left").pack(fill="x", padx=18, pady=(14, 6))
+
+        def start():
+            def fnum(e, default):
+                try:
+                    return float(e.get().replace(",", "."))
+                except ValueError:
+                    return default
+            o = {"max": max(1, int(fnum(e_max, 20))), "next_mode": rev[mv.get()], "next_text": e_next.get(),
+                 "tmin": max(0.0, fnum(e_tmin, 4)), "tmax": max(0.0, fnum(e_tmax, 12)),
+                 "error_rate": int(sl.get()), "after": max(0.0, fnum(e_after, 1.5))}
+            self.app.config["chain"] = o
+            self.app.save_config()
+            o["hint"] = self.hint.get().strip() if self.win else ""
+            d.destroy()
+            self.start_chain(o)
+        row = ctk.CTkFrame(d, fg_color="transparent")
+        row.pack(fill="x", padx=24, pady=16)
+        primary(row, "Démarrer", "play", start, width=150).pack(side="right")
+        secondary(row, "Annuler", None, d.destroy, width=100).pack(side="right", padx=8)
+
+    def start_chain(self, o):
+        if not self.zone:
+            def done(shot, box):
+                if box:
+                    self.zone = box
+                    self.start_chain(o)
+            self.app.select_region(done, "Encadre la zone où s'affichent les questions", restore=False)
+            return
+        if self.app.runner and self.app.runner.is_alive():
+            return
+        if self.win:
+            self.win.withdraw()
+        if self.app.root.state() == "normal":
+            self.app.root.iconify()
+        self.app.minibar.show("Départ dans 2 secondes…")
+        mb = self.app.minibar
+
+        def progress(n, text, res):
+            self.app.ui(lambda: mb.set(f"Q{n}/{o['max']} · {text}"))
+
+        def done(rows, reason, path):
+            def fin():
+                mb.hide()
+                if not self.win:
+                    self.build()
+                self.win.deiconify()
+                nb = len(rows)
+                errs = sum(r["erreur_volontaire"] == "oui" for r in rows)
+                avg = sum(r["temps_s"] for r in rows) / nb if nb else 0
+                self.sub.configure(text=f"Enchaînement terminé : {reason}", text_color=C["sage_ink"])
+                self._set(self.answer, f"{nb} question{'s' if nb > 1 else ''} · {errs} erreur(s) volontaire(s) · "
+                                       f"{avg:.1f} s en moyenne")
+                lines = [f"Q{r['n']} — {short(r['question'], 70)}\n   → {r['reponse_donnee']}"
+                         + (" (erreur volontaire)" if r["erreur_volontaire"] == "oui" else "")
+                         + f"  ·  {r['temps_s']} s" for r in rows]
+                self._set(self.expl, "\n\n".join(lines) + (f"\n\nCSV : {path}" if path else ""))
+                self.acts.configure(text="")
+                self._buttons(True)
+                self.app.log(f"🎓 Enchaînement : {nb} questions ({reason})" + (f" · {path}" if path else ""))
+            self.app.ui(fin)
+
+        def go():
+            self.app.runner = ChainRunner(self.app, self.zone, o, progress, done)
+            self.app.runner.start()
+        self.app.root.after(2000, go)
 
     def copy(self):
         if self.result:

@@ -67,35 +67,49 @@ class Vision:
         return int(c.x), int(c.y)
 
     # ---------- texte ----------
-    def find_text(self, text, region=None):
-        """Centre (x, y) du texte trouvé par OCR, ou None. Tolérant aux accents/majuscules."""
+    def find_text(self, text, region=None, near=None):
+        """Centre (x, y) du texte trouvé par OCR, ou None. Tolérant aux accents/majuscules.
+        S'il apparaît plusieurs fois, prend l'occurrence la plus proche de `near` (x, y)."""
         if not pytesseract:
             raise RuntimeError("OCR indisponible : pip install pytesseract + installer Tesseract-OCR")
         img = self.screenshot(region)
         scale = 2  # agrandir améliore nettement l'OCR sur les petites polices
         img = img.resize((img.width * scale, img.height * scale))
-        d = pytesseract.image_to_data(img, lang=self.ocr_lang, output_type=pytesseract.Output.DICT)
         target = _norm(text).split()
         if not target:
             return None
+        # 1er passage : lecture normale ; 2e : « texte épars », meilleur pour les choix courts (« 8 », « B »)
+        for cfg in ("", "--psm 11"):
+            d = pytesseract.image_to_data(img, lang=self.ocr_lang, config=cfg, output_type=pytesseract.Output.DICT)
+            found = self._match(d, target, scale, region)
+            if found:
+                if near:
+                    return min(found, key=lambda p: (p[0] - near[0]) ** 2 + (p[1] - near[1]) ** 2)
+                return found[0]
+        return None
+
+    @staticmethod
+    def _match(d, target, scale, region):
         lines = {}
         for i, w in enumerate(d["text"]):
             if w.strip():
                 key = (d["block_num"][i], d["par_num"][i], d["line_num"][i])
                 lines.setdefault(key, []).append(i)
         n = len(target)
+        short_t = n == 1 and len(target[0]) <= 2  # « 8 » ne doit pas matcher « 1/8 » ou « 80 »
+        found = []
         for idxs in lines.values():
             words = [_norm(d["text"][i]) for i in idxs]
             for s in range(len(words) - n + 1):
-                if all(target[k] in words[s + k] for k in range(n)):
+                if (words[s] == target[0]) if short_t else all(target[k] in words[s + k] for k in range(n)):
                     sel = idxs[s:s + n]
                     x1 = min(d["left"][i] for i in sel)
                     y1 = min(d["top"][i] for i in sel)
                     x2 = max(d["left"][i] + d["width"][i] for i in sel)
                     y2 = max(d["top"][i] + d["height"][i] for i in sel)
                     ox, oy = (region[0], region[1]) if region else (0, 0)
-                    return int((x1 + x2) / 2 / scale + ox), int((y1 + y2) / 2 / scale + oy)
-        return None
+                    found.append((int((x1 + x2) / 2 / scale + ox), int((y1 + y2) / 2 / scale + oy)))
+        return found
 
     def read_text(self, region=None):
         if not pytesseract:

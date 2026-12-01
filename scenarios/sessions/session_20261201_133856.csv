@@ -1,0 +1,5 @@
+﻿n;question;reponse_donnee;bonne_reponse;erreur_volontaire;confiance;temps_s
+1;Calculer le produit de 7 par 8.;56;56;non;1;3.5
+2;Quel port est utilisé par le protocole SSH ?;22;22;non;1;2.9
+3;Combien d'adresses utilisables dans un réseau avec un préfixe /29 ?;6;6;non;1;3.6
+4;Quelle est la capitale de l'Australie ?;Canberra;Canberra;non;1;3.0

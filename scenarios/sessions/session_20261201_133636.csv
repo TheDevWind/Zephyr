@@ -1,0 +1,5 @@
+﻿n;question;reponse_donnee;bonne_reponse;erreur_volontaire;confiance;temps_s
+1;Calcul du produit de 7 par 8.;64;56;oui;1;2.9
+2;Quel est le numéro de port utilisé par le protocole SSH ?;23;22;oui;1;3.1
+3;Combien d'adresses IPv4 utilisables dans un sous-réseau avec un masque /29 ?;8;6;oui;1;6.6
+4;Quelle est la capitale de l'Australie ?;Sydney;Canberra;oui;1;3.8
